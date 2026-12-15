@@ -37,39 +37,47 @@ func MediaWithProgress(
 	progressPublisher pipeline.ProgressPublisher,
 ) error {
 
-	logger.Loging("✅ Get message in handler")
-
 	mediajob, err := job.FromJSON(msg.Body)
 	if err != nil {
+		logger.Error("", "PARSE_FAILED", err)
 		return err
 	}
 
+	logger.Stage(
+		mediajob.ID,
+		"RECEIVED",
+		"type=%s media=%d items=%d",
+		mediajob.Type,
+		mediajob.MediaID,
+		len(mediajob.Items),
+	)
+
 	cfg := config.Load()
 	if filepath.Clean(filepath.Dir(mediajob.Path)) == filepath.Clean(cfg.DoneDir) {
+		logger.Stage(mediajob.ID, "SKIPPED", "reason=already_done")
 		return nil
 	}
 
-	logger.Loging("✅ Success formating in handler")
-	logger.Job(mediajob)
-
 	err = job.Validate(mediajob)
 	if err != nil {
-		return failMediaJob(mediajob, err)
+		return failMediaJob(mediajob, "VALIDATE", err)
 	}
 
-	logger.Loging("✅ Success validation in handler")
+	logger.Stage(mediajob.ID, "VALIDATED", "")
 
 	switch mediajob.Type {
 	case job.MediaTypeMovie:
 		if len(mediajob.Items) != 1 {
 			return failMediaJob(
 				mediajob,
+				"VALIDATE_ITEMS",
 				errors.New("movie pipeline requires exactly one video item"),
 			)
 		}
 	default:
 		return failMediaJob(
 			mediajob,
+			"VALIDATE_TYPE",
 			fmt.Errorf("unsuported media type %s", mediajob.Type),
 		)
 	}
@@ -83,11 +91,11 @@ func MediaWithProgress(
 
 		err = storage.ChangeState(item, fromState, storage.StateReady)
 		if err != nil {
-			return failMediaJob(mediajob, err)
+			return failMediaJob(mediajob, "MARK_READY", err)
 		}
 	}
 
-	logger.Loging("✅ Success add .ready")
+	logger.Stage(mediajob.ID, "READY", "")
 
 	switch mediajob.Type {
 
@@ -105,7 +113,11 @@ func MediaWithProgress(
 
 }
 
-func failMediaJob(mediajob *job.MediaJob, cause error) error {
+func failMediaJob(
+	mediajob *job.MediaJob,
+	stage string,
+	cause error,
+) error {
 	cfg := config.Load()
 	errs := []error{cause}
 
@@ -121,5 +133,8 @@ func failMediaJob(mediajob *job.MediaJob, cause error) error {
 		}
 	}
 
-	return errors.Join(errs...)
+	result := errors.Join(errs...)
+	logger.Failure(mediajob.ID, stage, result)
+
+	return result
 }

@@ -3,11 +3,15 @@ package progress
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"worker/internal/logger"
 )
 
 type recordingPublisher struct {
@@ -229,5 +233,49 @@ func TestConcurrentMonitorsPublishIndependentJobs(t *testing.T) {
 	}
 	if got["job-a"] != 1 || got["job-b"] != 2 {
 		t.Fatalf("expected independent counts job-a=1 job-b=2, got %v", got)
+	}
+}
+
+func TestMonitorLogsProgressOnlyOnCountChanges(t *testing.T) {
+	outputDir := t.TempDir()
+	publisher := &recordingPublisher{}
+	monitor := NewMonitor(outputDir, "job-log", publisher)
+	monitor.interval = time.Hour
+
+	var output strings.Builder
+	oldWriter := log.Writer()
+	oldFlags := log.Flags()
+	oldPrefix := log.Prefix()
+	log.SetOutput(&output)
+	log.SetFlags(0)
+	log.SetPrefix("")
+	logger.Configure(true)
+	t.Cleanup(func() {
+		logger.Configure(false)
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+		log.SetPrefix(oldPrefix)
+	})
+
+	writeFile(t, filepath.Join(outputDir, "seg_000.ts"))
+	writeFile(t, filepath.Join(outputDir, "seg_001.ts"))
+	monitor.ObserveStderrLine("[hls @ 0x1] Opening '/movies/log/hls/seg_002.ts' for writing")
+	monitor.scanAndPublish(context.Background())
+	monitor.scanAndPublish(context.Background())
+
+	writeFile(t, filepath.Join(outputDir, "seg_002.ts"))
+	if err := monitor.Stop(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected two progress log lines, got %q", output.String())
+	}
+
+	wantFirst := "[ENCODE_PROGRESS] job=job-log completed_segments=2"
+	wantFinal := "[ENCODE_PROGRESS] job=job-log completed_segments=3"
+	if lines[0] != wantFirst || lines[1] != wantFinal {
+		t.Fatalf("expected %q and %q, got %q", wantFirst, wantFinal, lines)
 	}
 }

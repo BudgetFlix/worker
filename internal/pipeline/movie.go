@@ -53,20 +53,16 @@ func (p *Movie) Execute(
 
 		cfg := config.Load()
 
-		logger.Loging("The basic:")
-		logger.Job(job)
-
 		err := storage.MoveJob(
 			job,
 			cfg.ProcessDir,
 		)
 
 		if err != nil {
-			return moveFailedJob(cfg, job, &job.Items[0], err)
+			return moveFailedJob(cfg, job, &job.Items[0], "MOVE_TO_PROCESS", err)
 		}
 
-		logger.Loging("✅ Success moving to process dir")
-		logger.Job(job)
+		logger.Stage(job.ID, "MOVED_TO_PROCESS", "path=%q", job.Path)
 
 		item := &job.Items[0]
 
@@ -77,11 +73,10 @@ func (p *Movie) Execute(
 		)
 
 		if err != nil {
-			return moveFailedJob(cfg, job, item, err)
+			return moveFailedJob(cfg, job, item, "MARK_PROCESSING", err)
 		}
 
-		logger.Loging("✅ Success set state to .processing")
-		logger.Job(job)
+		logger.Stage(job.ID, "PROCESSING", "file=%q", item.Path)
 
 		job.Outdir, err = storage.CreateMovieLibraryDir(
 			cfg,
@@ -89,13 +84,18 @@ func (p *Movie) Execute(
 		)
 
 		if err != nil {
-			return moveFailedJob(cfg, job, item, err)
+			return moveFailedJob(cfg, job, item, "CREATE_OUTPUT_DIR", err)
 		}
 
-		logger.Loging("✅ Create the outdir")
-		logger.Job(job)
+		logger.Stage(job.ID, "OUTPUT_READY", "dir=%q", job.Outdir)
 
-		logger.Loging("Start the encode")
+		logger.Stage(
+			job.ID,
+			"ENCODE_START",
+			"input=%q output=%q",
+			item.Path,
+			job.Outdir,
+		)
 
 		monitor := progress.NewMonitor(
 			job.Outdir,
@@ -114,23 +114,26 @@ func (p *Movie) Execute(
 
 		if err != nil {
 			_ = monitor.Stop(context.Background(), false)
-			return moveFailedJob(cfg, job, item, err)
+			return moveFailedJob(cfg, job, item, "ENCODE", err)
 		}
 
 		_ = monitor.Stop(context.Background(), true)
 
-		logger.Loging("✅ Success encode")
-		logger.Job(job)
+		logger.Stage(job.ID, "ENCODE_DONE", "")
 
 		err = storage.MovePoster(job, cfg.MovieSource)
 		if err != nil {
-			return moveFailedJob(cfg, job, item, err)
+			return moveFailedJob(cfg, job, item, "MOVE_POSTER", err)
 		}
+
+		logger.Stage(job.ID, "POSTER_MOVED", "")
 
 		err = storage.MoveBackground(job, cfg.MovieSource)
 		if err != nil {
-			return moveFailedJob(cfg, job, item, err)
+			return moveFailedJob(cfg, job, item, "MOVE_BACKGROUND", err)
 		}
+
+		logger.Stage(job.ID, "BACKGROUND_MOVED", "")
 
 		err = storage.ChangeState(
 			item,
@@ -139,11 +142,10 @@ func (p *Movie) Execute(
 		)
 
 		if err != nil {
-			return moveFailedJob(cfg, job, item, err)
+			return moveFailedJob(cfg, job, item, "MARK_DONE", err)
 		}
 
-		logger.Loging("✅ Success .done extension")
-		logger.Job(job)
+		logger.Stage(job.ID, "DONE_STATE", "")
 
 		err = storage.MoveJob(
 			job,
@@ -151,11 +153,10 @@ func (p *Movie) Execute(
 		)
 
 		if err != nil {
-			return moveFailedJob(cfg, job, item, err)
+			return moveFailedJob(cfg, job, item, "MOVE_TO_DONE", err)
 		}
 
-		logger.Loging("✅ Success moving to done dir")
-		logger.Job(job)
+		logger.Stage(job.ID, "DONE", "path=%q", job.Path)
 
 		return nil
 	})
@@ -175,6 +176,7 @@ func moveFailedJob(
 	cfg config.Config,
 	job *job.MediaJob,
 	item *job.VideoItem,
+	stage string,
 	cause error,
 ) error {
 
@@ -211,9 +213,12 @@ func moveFailedJob(
 		)
 	}
 
+	result := cause
 	if len(errs) > 1 {
-		return errors.Join(errs...)
+		result = errors.Join(errs...)
 	}
 
-	return cause
+	logger.Failure(job.ID, stage, result)
+
+	return result
 }

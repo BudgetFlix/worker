@@ -2,13 +2,14 @@ package progress
 
 import (
 	"context"
-	"log"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"sync"
 	"time"
+
+	"worker/internal/logger"
 )
 
 const defaultPollInterval = 500 * time.Millisecond
@@ -114,7 +115,7 @@ func (m *Monitor) Stop(
 	}
 
 	if err := m.publish(ctx, m.countAllSegments()); err != nil {
-		log.Printf("failed to flush progress for job %s: %v", m.jobID, err)
+		logger.Error(m.jobID, "PROGRESS_FLUSH_FAILED", err)
 		return err
 	}
 
@@ -150,7 +151,7 @@ func (m *Monitor) scanAndPublish(ctx context.Context) error {
 	}
 
 	if err := m.publish(ctx, m.countCompletedSegments(activeIndex)); err != nil {
-		log.Printf("progress scan failed for job %s: %v", m.jobID, err)
+		logger.Error(m.jobID, "PROGRESS_PUBLISH_FAILED", err)
 		return err
 	}
 
@@ -161,7 +162,7 @@ func (m *Monitor) publish(
 	ctx context.Context,
 	count int,
 ) error {
-	if count <= 0 || m.publisher == nil {
+	if count <= 0 {
 		return nil
 	}
 
@@ -172,6 +173,12 @@ func (m *Monitor) publish(
 	}
 	m.lastPublished = count
 	m.mu.Unlock()
+
+	logger.Stage(m.jobID, "ENCODE_PROGRESS", "completed_segments=%d", count)
+
+	if m.publisher == nil {
+		return nil
+	}
 
 	if err := m.publisher.PublishProgress(ctx, m.jobID, count); err != nil {
 		return err

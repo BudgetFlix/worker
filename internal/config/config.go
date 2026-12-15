@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 )
 
 type Config struct {
@@ -26,6 +27,8 @@ type Config struct {
 
 	MovieSource  string
 	SeriesSource string
+
+	LogEnabled bool
 }
 
 func Load() Config {
@@ -47,6 +50,8 @@ func Load() Config {
 
 		MovieSource:  getEnv("MOVIE_SOURCE", "/tmp/movies"),
 		SeriesSource: getEnv("SERIES_SOURCE", "/tmp/series"),
+
+		LogEnabled: getBoolEnv("LOG_ENABLED", false),
 	}
 
 	validate(cfg)
@@ -68,11 +73,25 @@ func getEnv(key string, fallback string) string {
 	value := os.Getenv(key)
 
 	if value == "" {
-		fmt.Printf("%s env is missing", key)
 		return fallback
 	}
 
 	return value
+}
+
+func getBoolEnv(key string, fallback bool) bool {
+	value := os.Getenv(key)
+
+	if value == "" {
+		return fallback
+	}
+
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		log.Fatalf("%s must be a boolean: %v", key, err)
+	}
+
+	return parsed
 }
 
 func validate(cfg Config) {

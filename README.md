@@ -226,11 +226,45 @@ Configuration is read from environment variables. Missing variables fall back to
 | `ERROR_LOG` | `/tmp/error/error.log` | Error log path placeholder |
 | `MOVIE_SOURCE` | `/tmp/movies` | Movie library root |
 | `SERIES_SOURCE` | `/tmp/series` | Series library root |
+| `LOG_ENABLED` | `false` | Enables timestamped stage logging to stderr; set `true` in development |
 
 The RabbitMQ connection URL is built as:
 
 ```text
 amqp://<RABBITMQ_USERNAME>:<RABBITMQ_PASSWORD>@<RABBITMQ_HOST>:<RABBITMQ_PORT>/
+```
+
+## Logging
+
+Logging is disabled by default. Enable it with:
+
+```bash
+export LOG_ENABLED=true
+```
+
+Set `LOG_ENABLED=false` or leave it unset in production. When disabled, all application stage, progress, and error logs are suppressed; fatal startup errors still print before the process exits.
+
+Enabled logs are written as single timestamped lines to stderr. Each line includes the job ID where available and a stage name:
+
+```text
+2026/12/15 10:00:00 [RECEIVED] job=abc123 type=MOVIE media=42 items=1
+2026/12/15 10:00:00 [VALIDATED] job=abc123
+2026/12/15 10:00:00 [READY] job=abc123
+2026/12/15 10:00:00 [MOVED_TO_PROCESS] job=abc123 path="/tmp/process/job_abc123"
+2026/12/15 10:00:00 [PROCESSING] job=abc123 file="/tmp/process/job_abc123/movie.mp4.processing"
+2026/12/15 10:00:00 [OUTPUT_READY] job=abc123 dir="/tmp/movies/42/hls"
+2026/12/15 10:00:00 [ENCODE_START] job=abc123 input="..." output="..."
+2026/12/15 10:00:06 [ENCODE_PROGRESS] job=abc123 completed_segments=1
+2026/12/15 10:01:00 [ENCODE_DONE] job=abc123
+2026/12/15 10:01:00 [DONE] job=abc123 path="/tmp/done/job_abc123"
+2026/12/15 10:01:00 [STATUS_SENT] job=abc123 status=DONE
+2026/12/15 10:01:00 [ACKED] job=abc123
+```
+
+Raw FFmpeg output is not logged. FFmpeg stderr is captured for the error message when encoding fails, and progress is reported as concise `ENCODE_PROGRESS` lines. Failures include the failed stage:
+
+```text
+2026/12/15 10:00:20 [FAILED] job=abc123 stage=ENCODE error="ffmpeg failed: ..."
 ```
 
 ## Running Locally
@@ -265,6 +299,7 @@ export PROCESS_DIR=/tmp/process
 export DONE_DIR=/tmp/done
 export ERROR_DIR=/tmp/error
 export MOVIE_SOURCE=/tmp/movies
+export LOG_ENABLED=true
 ```
 
 ## Docker
@@ -283,6 +318,7 @@ docker run --rm \
   -e RABBITMQ_PORT=5672 \
   -e RABBITMQ_USERNAME=guest \
   -e RABBITMQ_PASSWORD=guest \
+  -e LOG_ENABLED=true \
   -v /tmp/new:/tmp/new \
   -v /tmp/process:/tmp/process \
   -v /tmp/done:/tmp/done \

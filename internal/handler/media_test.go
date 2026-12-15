@@ -36,7 +36,7 @@ func TestFailMediaJobMovesNewJobToErrorDir(t *testing.T) {
 	}
 	cause := errors.New("unsupported media type")
 
-	if err := failMediaJob(mediaJob, cause); !errors.Is(err, cause) {
+	if err := failMediaJob(mediaJob, "VALIDATE", cause); !errors.Is(err, cause) {
 		t.Fatalf("expected original error, got %v", err)
 	}
 
@@ -72,7 +72,7 @@ func TestFailMediaJobDoesNotMoveRetryJobOutOfErrorDir(t *testing.T) {
 		}},
 	}
 
-	if err := failMediaJob(mediaJob, errors.New("retry failed")); err == nil {
+	if err := failMediaJob(mediaJob, "RETRY", errors.New("retry failed")); err == nil {
 		t.Fatal("expected retry failure error")
 	}
 	if _, err := os.Stat(errorPath); err != nil {

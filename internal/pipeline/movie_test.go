@@ -35,7 +35,7 @@ func TestMoveFailedJobMovesProcessingJobToErrorDir(t *testing.T) {
 	cause := errors.New("artwork move failed")
 	cfg := config.Config{ErrorDir: errorDir}
 
-	if err := moveFailedJob(cfg, mediaJob, &mediaJob.Items[0], cause); !errors.Is(err, cause) {
+	if err := moveFailedJob(cfg, mediaJob, &mediaJob.Items[0], "ENCODE", cause); !errors.Is(err, cause) {
 		t.Fatalf("expected original error, got %v", err)
 	}
 

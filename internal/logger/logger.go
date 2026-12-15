@@ -3,93 +3,97 @@ package logger
 import (
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
-
-	"worker/internal/job"
+	"strconv"
+	"strings"
+	"sync/atomic"
 )
 
-func Job(job *job.MediaJob) {
-	log.Println("========================================")
-	log.Println("MEDIA JOB")
-	log.Println("========================================")
+var enabled atomic.Bool
 
-	log.Printf("ID:        %s\n", job.ID)
-	log.Printf("Type:      %s\n", job.Type)
-	log.Printf("Path:      %s\n", job.Path)
-	log.Printf("Items:     %d\n", len(job.Items))
-
-	log.Println("----------------------------------------")
-
-	logRealPaths(job)
-
-	log.Println("========================================")
-	fmt.Println()
+func Configure(on bool) {
+	enabled.Store(on)
 }
 
-func logRealPaths(job *job.MediaJob) {
-	log.Println("========================================")
-	log.Println("REAL FILE PATHS")
-	log.Println("========================================")
-
-	for i, item := range job.Items {
-
-		pattern := filepath.Join(job.Path, item.FileName+"*")
-
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			log.Printf("ITEM #%d -> glob error: %v\n", i+1, err)
-			continue
-		}
-
-		if len(matches) == 0 {
-			log.Printf("ITEM #%d -> no file found for: %s\n", i+1, item.FileName)
-			continue
-		}
-
-		log.Printf("ITEM #%d\n", i+1)
-		log.Printf("  FileName: %s\n", item.FileName)
-
-		for _, match := range matches {
-
-			absPath, err := filepath.Abs(match)
-			if err != nil {
-				absPath = match
-			}
-
-			info, err := os.Stat(match)
-			if err != nil {
-				log.Printf("  Path: %s (stat error: %v)\n", absPath, err)
-				continue
-			}
-
-			log.Printf("  Found: %s\n", absPath)
-
-			if info.IsDir() {
-				log.Printf("  Type: DIRECTORY\n")
-			} else {
-				log.Printf("  Type: FILE\n")
-			}
-		}
-
-		log.Println("----------------------------------------")
-	}
-
-	log.Println("========================================")
+func Enabled() bool {
+	return enabled.Load()
 }
 
-func Loging(msg string) {
-
-	symbol := "="
-	for range len(msg) {
-		fmt.Print(symbol)
+func Stage(
+	jobID string,
+	stage string,
+	format string,
+	args ...any,
+) {
+	if !enabled.Load() {
+		return
 	}
 
-	fmt.Println()
-	fmt.Println(msg)
-
-	for range len(msg) {
-		fmt.Print(symbol)
+	line := formatPrefix(jobID, stage)
+	if format != "" {
+		line += " "
+		if len(args) > 0 {
+			line += fmt.Sprintf(format, args...)
+		} else {
+			line += format
+		}
 	}
-	fmt.Println()
+
+	log.Print(line)
+}
+
+func Error(
+	jobID string,
+	stage string,
+	err error,
+) {
+	if !enabled.Load() {
+		return
+	}
+
+	line := formatPrefix(jobID, stage)
+	if err != nil {
+		line += " error=" + strconv.Quote(err.Error())
+	}
+
+	log.Print(line)
+}
+
+func Failure(
+	jobID string,
+	stage string,
+	err error,
+) {
+	if !enabled.Load() {
+		return
+	}
+
+	line := "[FAILED]"
+	if jobID != "" {
+		line += " job=" + jobID
+	}
+	if stage != "" {
+		line += " stage=" + stage
+	}
+	if err != nil {
+		line += " error=" + strconv.Quote(err.Error())
+	}
+
+	log.Print(line)
+}
+
+func formatPrefix(
+	jobID string,
+	stage string,
+) string {
+	var builder strings.Builder
+	builder.WriteByte('[')
+	builder.WriteString(stage)
+	builder.WriteByte(']')
+
+	if jobID != "" {
+		builder.WriteString(" job=")
+		builder.WriteString(jobID)
+	}
+
+	return builder.String()
 }

@@ -76,8 +76,6 @@ func HLSWithObserver(
 				observer(line)
 			}
 
-			fmt.Println(line)
-
 			tailMutex.Lock()
 
 			if len(tail) >= 60 {
