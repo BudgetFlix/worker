@@ -46,6 +46,11 @@ func main() {
 		connection,
 	)
 
+	progressPublisher := rabbitmq.NewProgressPublisher(
+		connection,
+		cfg.ProgressQueue,
+	)
+
 	if err := rabbitmq.FlushStatusOutbox(ctx, &cfg, producer); err != nil {
 		log.Printf("failed to flush status outbox: %v", err)
 	}
@@ -54,7 +59,7 @@ func main() {
 	go rabbitmq.Loop(
 		ctx,
 		msgs,
-		handler.Media,
+		handler.MediaHandler(progressPublisher),
 		producer,
 		&cfg,
 	)

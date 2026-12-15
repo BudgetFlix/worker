@@ -20,6 +20,22 @@ import (
 var PipelineWG sync.WaitGroup
 
 func Media(msg amqp.Delivery) error {
+	return MediaWithProgress(msg, nil)
+}
+
+func MediaHandler(
+	progressPublisher pipeline.ProgressPublisher,
+) func(amqp.Delivery) error {
+
+	return func(msg amqp.Delivery) error {
+		return MediaWithProgress(msg, progressPublisher)
+	}
+}
+
+func MediaWithProgress(
+	msg amqp.Delivery,
+	progressPublisher pipeline.ProgressPublisher,
+) error {
 
 	logger.Loging("✅ Get message in handler")
 
@@ -76,7 +92,7 @@ func Media(msg amqp.Delivery) error {
 	switch mediajob.Type {
 
 	case job.MediaTypeMovie:
-		pipe := pipeline.NewMovie(&PipelineWG)
+		pipe := pipeline.NewMovie(&PipelineWG, progressPublisher)
 
 		return pipe.Execute(
 			context.Background(),

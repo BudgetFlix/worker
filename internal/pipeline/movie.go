@@ -10,19 +10,31 @@ import (
 	"worker/internal/ffmpeg"
 	"worker/internal/job"
 	"worker/internal/logger"
+	"worker/internal/progress"
 	"worker/internal/storage"
 )
 
+type ProgressPublisher interface {
+	PublishProgress(
+		ctx context.Context,
+		jobID string,
+		completed int,
+	) error
+}
+
 type Movie struct {
-	wg *sync.WaitGroup
+	wg                *sync.WaitGroup
+	progressPublisher ProgressPublisher
 }
 
 func NewMovie(
 	wg *sync.WaitGroup,
+	progressPublisher ProgressPublisher,
 ) *Movie {
 
 	return &Movie{
-		wg: wg,
+		wg:                wg,
+		progressPublisher: progressPublisher,
 	}
 }
 
@@ -85,15 +97,27 @@ func (p *Movie) Execute(
 
 		logger.Loging("Start the encode")
 
-		err = ffmpeg.HLS(
+		monitor := progress.NewMonitor(
+			job.Outdir,
+			job.ID,
+			p.progressPublisher,
+		)
+		monitor.Start(context.Background())
+		defer monitor.Stop(context.Background(), false)
+
+		err = ffmpeg.HLSWithObserver(
 			context.Background(),
 			item.Path,
 			job.Outdir,
+			monitor.ObserveStderrLine,
 		)
 
 		if err != nil {
+			_ = monitor.Stop(context.Background(), false)
 			return moveFailedJob(cfg, job, item, err)
 		}
+
+		_ = monitor.Stop(context.Background(), true)
 
 		logger.Loging("✅ Success encode")
 		logger.Job(job)

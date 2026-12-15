@@ -16,6 +16,15 @@ func HLS(
 	input string,
 	outputDir string,
 ) error {
+	return HLSWithObserver(ctx, input, outputDir, nil)
+}
+
+func HLSWithObserver(
+	ctx context.Context,
+	input string,
+	outputDir string,
+	observer func(string),
+) error {
 	if err := cleanHLSOutput(outputDir); err != nil {
 		return err
 	}
@@ -62,6 +71,10 @@ func HLS(
 		for scanner.Scan() {
 
 			line := scanner.Text()
+
+			if observer != nil {
+				observer(line)
+			}
 
 			fmt.Println(line)
 

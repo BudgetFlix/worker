@@ -14,6 +14,7 @@ type Config struct {
 
 	UploadQueue      string
 	UploadRetryQueue string
+	ProgressQueue    string
 
 	NewDir     string
 	ProcessDir string
@@ -36,6 +37,7 @@ func Load() Config {
 
 		UploadQueue:      getEnv("VIDEO_UPLOAD_QUEUE", "video.upload"),
 		UploadRetryQueue: getEnv("VIDEO_UPLOAD_RETRY_QUEUE", "video.upload.retry"),
+		ProgressQueue:    getEnv("VIDEO_PROGRESS_QUEUE", "video.progress"),
 
 		NewDir:     getEnv("NEW_DIR", "/tmp/new"),
 		ProcessDir: getEnv("PROCESS_DIR", "/tmp/process"),
@@ -79,6 +81,7 @@ func validate(cfg Config) {
 		"RABBITMQ_PORT":            cfg.RabbitMQPort,
 		"VIDEO_UPLOAD_QUEUE":       cfg.UploadQueue,
 		"VIDEO_UPLOAD_RETRY_QUEUE": cfg.UploadRetryQueue,
+		"VIDEO_PROGRESS_QUEUE":     cfg.ProgressQueue,
 		"NEW_DIR":                  cfg.NewDir,
 		"PROCESS_DIR":              cfg.ProcessDir,
 		"DONE_DIR":                 cfg.DoneDir,
