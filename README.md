@@ -8,6 +8,7 @@
 - Parses and validates media job payloads
 - Processes `MOVIE` jobs with exactly one video item
 - Sends status messages to the API layer through `video.upload.retry`
+- Publishes best-effort HLS segment progress to `video.progress`
 - Converts the source video into HLS output:
   - `index.m3u8`
   - `seg_000.ts`, `seg_001.ts`, ...
@@ -217,6 +218,7 @@ Configuration is read from environment variables. Missing variables fall back to
 | `RABBITMQ_PASSWORD` | `guest` | RabbitMQ password |
 | `VIDEO_UPLOAD_QUEUE` | `video.upload` | Queue consumed by the worker |
 | `VIDEO_UPLOAD_RETRY_QUEUE` | `video.upload.retry` | Queue where `DONE` and `ERROR` status messages are published |
+| `VIDEO_PROGRESS_QUEUE` | `video.progress` | Dedicated queue where HLS progress messages are published |
 | `NEW_DIR` | `/tmp/new` | Directory where new job folders are expected |
 | `PROCESS_DIR` | `/tmp/process` | Directory for active jobs |
 | `DONE_DIR` | `/tmp/done` | Directory for completed jobs |
@@ -295,11 +297,47 @@ The Dockerfile builds a static Go binary in a Go Alpine builder image and runs i
 
 - Consumed queue: `VIDEO_UPLOAD_QUEUE`
 - Status queue: `VIDEO_UPLOAD_RETRY_QUEUE`
-- Manual acknowledgements are used.
+- Progress queue: `VIDEO_PROGRESS_QUEUE`
+- Manual acknowledgements are used for media upload jobs.
 - QoS prefetch is set to `1`, so the worker processes one message at a time per consumer.
 - Successful jobs publish `DONE`, then the original message is acknowledged with `Ack`.
 - Failed jobs publish `ERROR`, then the original message is rejected with `Nack` and `requeue=false`.
 - Automatic retry is not performed by the worker. Retry is expected to be started manually from the API/dashboard layer.
+
+## Progress Reporting
+
+While FFmpeg creates HLS segments, the worker tracks the active segment from FFmpeg's stderr and polls the output directory every 500 ms. A segment is counted only after it is completed and is no longer the active output file. Temporary files such as `seg_000.ts.tmp` are ignored, and the count starts at 1 after `seg_000.ts` completes.
+
+The worker publishes a progress update only when the completed segment count changes. The final count is flushed synchronously after FFmpeg finishes successfully. Progress publish failures are logged and do not fail the media job.
+
+The progress queue is expected to be declared by deployment infrastructure as a classic queue with these settings:
+
+```json
+{
+  "name": "video.progress",
+  "vhost": "/",
+  "durable": false,
+  "auto_delete": false,
+  "arguments": {
+    "x-queue-type": "classic",
+    "x-message-ttl": 5000,
+    "x-max-length": 1000,
+    "x-overflow": "drop-head"
+  }
+}
+```
+
+Progress messages are transient (non-persistent), published without publisher confirms, and contain:
+
+```json
+{
+  "c": 4
+}
+```
+
+The Job ID is sent in the AMQP `correlation_id` property. The worker reuses the existing RabbitMQ connection and does not make streamability decisions.
+
+The Java API is responsible for consuming progress messages, storing temporary progress state in Redis, calculating percentage from the media duration and 6-second segment duration, marking media streamable after 20 completed segments, and broadcasting WebSocket updates to the Console. The API consumer should use automatic acknowledgements and ignore invalid or late progress messages after job completion.
 
 ## Graceful Shutdown
 
