@@ -10,6 +10,7 @@ import (
 
 	"worker/internal/config"
 	"worker/internal/handler"
+	"worker/internal/logger"
 	"worker/internal/rabbitmq"
 	"worker/internal/storage"
 )
@@ -24,6 +25,9 @@ func main() {
 	defer stop()
 
 	cfg := config.Load()
+
+	logger.Configure(cfg.LogEnabled)
+	logger.Stage("", "WORKER_START", "log_enabled=%t", cfg.LogEnabled)
 
 	recoverProcessingJobs(cfg)
 
@@ -46,15 +50,20 @@ func main() {
 		connection,
 	)
 
+	progressPublisher := rabbitmq.NewProgressPublisher(
+		connection,
+		cfg.ProgressQueue,
+	)
+
 	if err := rabbitmq.FlushStatusOutbox(ctx, &cfg, producer); err != nil {
-		log.Printf("failed to flush status outbox: %v", err)
+		logger.Error("", "OUTBOX_FLUSH_FAILED", err)
 	}
 	go rabbitmq.RetryStatusOutbox(ctx, &cfg, producer)
 
 	go rabbitmq.Loop(
 		ctx,
 		msgs,
-		handler.Media,
+		handler.MediaHandler(progressPublisher),
 		producer,
 		&cfg,
 	)
@@ -66,7 +75,7 @@ func recoverProcessingJobs(
 	cfg config.Config,
 ) {
 	if err := storage.RecoverProcessingJobs(cfg); err != nil {
-		log.Printf("failed to recover processing jobs: %v", err)
+		logger.Error("", "RECOVERY_FAILED", err)
 	}
 }
 
@@ -91,7 +100,7 @@ func waitShutdown(
 
 	<-ctx.Done()
 
-	log.Println("shutdown signal received")
+	logger.Stage("", "SHUTDOWN_START", "reason=signal")
 
 	done := make(chan struct{})
 
@@ -103,9 +112,9 @@ func waitShutdown(
 	select {
 
 	case <-done:
-		log.Println("all pipelines finished")
+		logger.Stage("", "SHUTDOWN_DONE", "")
 
 	case <-time.After(3 * time.Minute): // three minute for the testing
-		log.Println("shutdown timeout reached")
+		logger.Stage("", "SHUTDOWN_TIMEOUT", "timeout=3m")
 	}
 }

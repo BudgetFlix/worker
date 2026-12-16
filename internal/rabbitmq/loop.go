@@ -2,7 +2,6 @@ package rabbitmq
 
 import (
 	"context"
-	"log"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -10,6 +9,7 @@ import (
 	"worker/internal/config"
 	"worker/internal/dto"
 	"worker/internal/job"
+	"worker/internal/logger"
 )
 
 func Loop(
@@ -20,32 +20,26 @@ func Loop(
 	cfg *config.Config,
 ) {
 
-	log.Println("consumer loop started")
+	logger.Stage("", "CONSUMER_START", "queue=%s", cfg.UploadQueue)
 
 	for {
 		select {
 
 		case <-ctx.Done():
-			log.Println("consumer loop stopped")
+			logger.Stage("", "CONSUMER_STOP", "")
 			return
 
 		case msg, ok := <-msgs:
 
 			if !ok {
-				log.Println("consumer channel closed")
+				logger.Stage("", "CHANNEL_CLOSED", "")
 				return
 			}
 
 			err := handler(msg)
 
 			if err != nil {
-
-				log.Printf(
-					"message handle failed: %v",
-					err,
-				)
 				handleError(ctx, msg, err, producer, cfg)
-
 				continue
 			}
 			handleDone(ctx, msg, producer, cfg)
@@ -62,9 +56,9 @@ func handleDone(
 
 	mediaJob, err := job.FromJSON(msg.Body)
 	if err != nil {
-		log.Printf("failed to parse message: %v", err)
+		logger.Error("", "STATUS_PARSE_FAILED", err)
 		if nackErr := Nack(msg); nackErr != nil {
-			log.Printf("failed to nack malformed message: %v", nackErr)
+			logger.Error("", "NACK_FAILED", nackErr)
 		}
 		return
 	}
@@ -83,19 +77,24 @@ func handleDone(
 	)
 
 	if err != nil {
-		log.Printf("failed to publish retry message: %v", err)
+		logger.Error(mediaJob.ID, "STATUS_PUBLISH_FAILED", err)
 		if nackErr := NackRequeue(msg); nackErr != nil {
-			log.Printf("failed to nack message after publish failure: %v", nackErr)
+			logger.Error(mediaJob.ID, "NACK_REQUEUE_FAILED", nackErr)
 		}
 		return
 	}
 
+	logger.Stage(mediaJob.ID, "STATUS_SENT", "status=DONE")
+
 	if err := Ack(msg); err != nil {
-		log.Printf("failed to ack completed message: %v", err)
+		logger.Error(mediaJob.ID, "ACK_FAILED", err)
 		if nackErr := NackRequeue(msg); nackErr != nil {
-			log.Printf("failed to requeue message after ack failure: %v", nackErr)
+			logger.Error(mediaJob.ID, "NACK_REQUEUE_FAILED", nackErr)
 		}
+		return
 	}
+
+	logger.Stage(mediaJob.ID, "ACKED", "")
 }
 
 func handleError(
@@ -108,9 +107,8 @@ func handleError(
 
 	mediaJob, err := job.FromJSON(msg.Body)
 	if err != nil {
-		log.Printf("failed to parse message: %v", err)
 		if nackErr := Nack(msg); nackErr != nil {
-			log.Printf("failed to nack malformed message: %v", nackErr)
+			logger.Error("", "NACK_FAILED", nackErr)
 		}
 		return
 	}
@@ -129,19 +127,24 @@ func handleError(
 		retryMsg,
 	)
 	if err != nil {
-		log.Printf("failed to publish retry message: %v", err)
+		logger.Error(mediaJob.ID, "STATUS_PUBLISH_FAILED", err)
 		if nackErr := NackRequeue(msg); nackErr != nil {
-			log.Printf("failed to nack message after publish failure: %v", nackErr)
+			logger.Error(mediaJob.ID, "NACK_REQUEUE_FAILED", nackErr)
 		}
 		return
 	}
 
+	logger.Stage(mediaJob.ID, "STATUS_SENT", "status=ERROR")
+
 	if err := Nack(msg); err != nil {
-		log.Printf("failed to nack failed message: %v", err)
+		logger.Error(mediaJob.ID, "NACK_FAILED", err)
 		if requeueErr := NackRequeue(msg); requeueErr != nil {
-			log.Printf("failed to requeue message after nack failure: %v", requeueErr)
+			logger.Error(mediaJob.ID, "NACK_REQUEUE_FAILED", requeueErr)
 		}
+		return
 	}
+
+	logger.Stage(mediaJob.ID, "NACKED", "")
 }
 
 func publishStatus(
@@ -157,17 +160,17 @@ func publishStatus(
 		if err := producer.Publish(queue, message); err == nil {
 			if persisted {
 				if removeErr := RemoveStatus(cfg, message); removeErr != nil {
-					log.Printf("failed to remove delivered status outbox entry: %v", removeErr)
+					logger.Error(message.ID, "OUTBOX_REMOVE_FAILED", removeErr)
 				}
 			}
 			return nil
 		} else {
-			log.Printf("failed to publish status, retrying: %v", err)
+			logger.Error(message.ID, "STATUS_PUBLISH_RETRY", err)
 		}
 
 		if !persisted {
 			if err := PersistStatus(cfg, queue, message); err != nil {
-				log.Printf("failed to persist status outbox entry: %v", err)
+				logger.Error(message.ID, "OUTBOX_PERSIST_FAILED", err)
 			} else {
 				persisted = true
 			}

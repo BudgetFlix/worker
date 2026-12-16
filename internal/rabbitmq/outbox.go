@@ -13,6 +13,7 @@ import (
 
 	"worker/internal/config"
 	"worker/internal/dto"
+	"worker/internal/logger"
 )
 
 type statusOutboxEntry struct {
@@ -139,7 +140,7 @@ func RetryStatusOutbox(
 			return
 		case <-ticker.C:
 			if err := FlushStatusOutbox(ctx, cfg, producer); err != nil {
-				fmt.Printf("failed to flush status outbox: %v\n", err)
+				logger.Error("", "OUTBOX_FLUSH_FAILED", err)
 			}
 		}
 	}
